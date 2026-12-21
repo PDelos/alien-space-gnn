@@ -11,14 +11,10 @@ venv/
 papers/
 /downloads/
 data/*
-!data/
-!data/README.md
 clusters.json
 *.npy
 /datasets/
 models/*
-!models/
-!models/README.md
 results/
 reconstructions/
 experiments/
@@ -30,3 +26,10 @@ logs/
 
 # Local release preparation (source data may contain contact identifiers)
 /release/
+
+# GNN corpus workflow (WORKFLOW.md): generated or local-only
+papers_all.tsv
+runs/
+archive/
+build/
+bundle_id.txt

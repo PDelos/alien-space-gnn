@@ -1,139 +1,231 @@
-# The Alien Space of Science
+# alien-space-gnn
 
-Code and data for **[The Alien Space of Science: Sampling Coherent but Cognitively Unavailable Research Directions](https://arxiv.org/abs/2603.01092)**.
+Search for research directions that are **coherent but nobody is positioned to explore**, in graph
+neural networks and the mathematics and physics of coarse-graining.
 
-**This project was developed during my internship at [Tiptree Systems](https://tiptreesystems.com). A production version mapping 2m+ papers into 25k+ research hypotheses is available at [Lacuna](https://lacuna.tiptreesystems.com). You can also use our [Lacuna MCP](https://github.com/tiptreesystems/lacuna-research-mcp)!**
+This project applies the method of
+[*The Alien Space of Science: Sampling Coherent but Cognitively Unavailable Research Directions*](https://arxiv.org/abs/2603.01092)
+([original code](https://github.com/alejandrohdez00/alien-space-of-science), MIT) to a new corpus.
+The method is unchanged: papers become short "atoms" of knowledge, a coherence model learns which
+atoms belong together, an author–atom model learns which combinations researchers are close to, and
+combinations that are coherent yet unavailable become research proposals.
 
-Alien represents papers as idea atoms and ranks combinations using a coherence transformer and an author–atom dual encoder. An LLM can then turn selected combinations into research proposals.
+<p align="center"><img src="docs/original/figures/figure1_page-0001.jpg" alt="The Alien Space method" width="85%"></p>
 
-<p align="center"><img src="figures/figure1_page-0001.jpg" alt="Alien pipeline" width="95%"></p>
+**The question here:** which plausible but unexplored combinations link GNN and protein ideas
+(*core*: pooling, over-squashing, equivariance, protein models) with ideas from the mathematics of
+coarse-graining (*math*: algebraic multigrid, Kron reduction, Laplacian renormalization, elastic
+network models)? The corpus is defined in `corpus.yaml`; change the queries to point the method at
+any other field.
 
-## 1. Install
+Everything is driven by one CLI, `gnn.py`, written to be easy for people and coding agents alike.
+Papers and atoms are built **locally**; models are trained and evaluated **on Kaggle** (free T4
+GPUs). The original code is included unmodified; its documentation is in
+[`docs/original/`](docs/original/README.md).
 
-Use Python 3.11 or newer. Run commands from this repository's root.
+## Quickstart
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
+git clone https://github.com/PDelos/alien-space-gnn && cd alien-space-gnn
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+cp .env.example .env               # fill in the three keys
+
+python gnn.py build --dry-run      # what would be added
+python gnn.py build                # fetch papers for new or edited queries
+python gnn.py atomize              # turn new papers into atoms (Gemini)
+python gnn.py check atoms          # sanity-check the atoms
+python gnn.py upload "message"     # code + database + atoms -> private Kaggle dataset
+python gnn.py validate             # Kaggle: is the method valid on this corpus? (temporal test)
+python gnn.py check holdout temporal
+python gnn.py final                # Kaggle: models on all papers -> research proposals
+python gnn.py check final
 ```
 
-Inference works on CPU or CUDA. Retraining the full datasets requires substantial GPU compute; the availability model was trained on four A100 GPUs. LLM keys are only needed for reconstruction and atomization.
+## Keys
 
-## 2. Download the artifacts
+| Key | Used by | Where to get it |
+|---|---|---|
+| `OPENALEX_API_KEY` | `build` (search), `atomize` (paid PDF copies) | openalex.org account; free $1/day, prepaid credit for more |
+| `GEMINI_API_KEY` | `atomize`; on Kaggle `final` | aistudio.google.com -> Get API key (prepaid billing) |
+| `KAGGLE_API_TOKEN` | `upload`, `validate`, `final` | kaggle.com -> Settings -> API -> Create New Token |
 
-The [Alien Space of Science collection](https://huggingface.co/collections/alejandrohdez/alien-space-of-science-6ad8b17d0399975c463c6e1e) is the release landing page.
+Put them in `.env` (never committed; `gnn.py` reads it). `final` also needs `GEMINI_API_KEY` as a
+**Kaggle secret**: open the `alien-gnn-final` notebook on kaggle.com -> Add-ons -> Secrets -> add
+`GEMINI_API_KEY` and attach it (once; it is kept for later runs).
 
-Download the camera-ready bundles from the public [model repository](https://huggingface.co/alejandrohdez/alien-models) and [data repository](https://huggingface.co/datasets/alejandrohdez/alien-data).
+## The two setups of the paper
 
-```bash
-MODEL_REPO="alejandrohdez/alien-models"
-DATA_REPO="alejandrohdez/alien-data"
-hf download "$MODEL_REPO" --include "*_model/*" --exclude "temporal_*" --local-dir models
-hf download "$DATA_REPO" papers.tar.gz data.tar.gz --repo-type dataset --local-dir downloads
-tar -xzf downloads/papers.tar.gz
-tar -xzf downloads/data.tar.gz
+The paper uses the same atoms in two independent pipelines. `gnn.py` runs each as its own command
+and Kaggle notebook, with the repository's documented settings.
+
+| | `validate`: temporal setup ([ADVANCED.md](docs/original/ADVANCED.md)) | `final`: main setup ([README](docs/original/README.md)) |
+|---|---|---|
+| Question | Does the ranking mean anything on this corpus? | Which combinations should we look at? |
+| Papers | only before `years.holdout_from` | all papers |
+| Vocabulary | `cluster --max-venue-year <cutoff> --skip-naming --min-cluster-size 15 --min-samples 15 --umap-neighbors 30 --umap-components 10` | `cluster` with the repository defaults (30 / 5 / 10 / 5) and Gemini names |
+| Then | `reassign-noise` (80%), `project` the holdout, fairness report, **gate** | `reassign-noise` (80%) |
+| Training | `make-datasets`, `make-availability`, `train-coherence` (grad. accumulation 1), `train-availability` | the same, `train-coherence` with grad. accumulation 2 |
+| Evaluation | `temporal`: do top-ranked triplets appear in holdout papers above chance? | `sample` all triplets (beta 0.4 and 0.7), core x math filter, `reconstruct` proposals |
+| Output | `runs/validate/` | `runs/final/` |
+
+Run `validate` first: if the temporal test shows no enrichment, the proposals from `final` are not
+backed by evidence on this corpus.
+
+## Commands
+
+### `python gnn.py build [--dry-run] [--refresh] [--prune]`
+Reads `corpus.yaml`, writes `data/gnn-papers.db` and regenerates `papers_all.tsv`. Local, minutes,
+cents of OpenAlex credit.
+
+- **Which buckets are searched.** Each bucket's definition (query, target, years, filters) is
+  hashed; the hash it was last built with is stored in table `corpus_buckets`. Unchanged buckets are
+  skipped without any request. New or edited buckets are searched.
+- **What a search does.** Two OpenAlex searches per bucket: training years `[start, holdout_from-1]`
+  and holdout years `[holdout_from, today]`, sorted by relevance. Results are compared by OpenAlex ID
+  with the database: papers already present are recorded as also matching this bucket (table
+  `paper_buckets`), and new papers are added until the bucket holds `target` training papers and
+  `target x holdout_share` holdout papers. Existing members count toward the target.
+- **Which papers qualify.** Open access, English, article / preprint / conference paper, at least one
+  OpenAlex author, and a PDF that downloads: arXiv first, then a free link whose first bytes are
+  `%PDF` (checked with the same HTTP client atomization uses), and only when free PDFs run out,
+  OpenAlex's stored copy (`content.openalex.org`, $0.01 each, charged when atomize downloads it).
+- **A paper belongs to the first bucket that added it** (`papers.conference`), and to every bucket
+  that matched it (`paper_buckets`; used by the core x math filter).
+- `--dry-run` works on a temporary copy of the database. `--refresh` re-searches every bucket,
+  bypassing the cache, to pick up newly published papers. Removing a bucket from `corpus.yaml` keeps
+  its papers; `--prune` drops papers whose buckets are all gone. Papers are never re-fetched or
+  re-atomized just because the build reruns.
+- Ends with "Papers not yet atomized: N (about $X)".
+
+### `python gnn.py atomize [--retry-failed CATEGORY ...]`
+Runs the repository's three atomization prompts (blog from the PDF, ideas, rated and refined
+ideas) through the Gemini Batch API on every paper of `papers_all.tsv` without
+`papers/<id>/refined_ideas.json`. Local; hours for thousands of papers; about $0.011 per paper with
+`gemini-3.8-flash` at thinking level `low` (batch prices, December 2026).
+
+- Writes `papers/<id>/{blog.md, ideas.json, refined_ideas.json}` exactly as `alien.py atomize`.
+- PDFs are cut at References/Appendix (max 30 pages), as in the repository.
+- Resumable and never pays twice: state in `papers/_batch/state.json`; rerun after any interruption.
+- Every failure is logged with a category in `papers/_batch/run.log` and retried up to 3 times; the
+  final report is `papers/_batch/report.json`, the papers that gave up are in `failures.json`.
+  Expect about 5% download failures (publishers blocking scripts: MDPI 403, IEEE 418, Cloudflare 520).
+  `--retry-failed download_http_520 download_network` (or `all`) retries those later.
+- Out of credit (Gemini 402): it waits and retries every minute, keeping the prepared request.
+- Keep the machine awake (on Linux: `systemd-inhibit --what=handle-lid-switch:sleep:idle python gnn.py atomize`).
+
+### `python gnn.py upload [MESSAGE]`
+Bundles the code (git-tracked + new files), `data/gnn-papers.db` and the atom files into the private
+Kaggle dataset `<user>/alien-gnn-data` (a new version if it exists). Never includes `.env`, `runs/`,
+PDFs or the OpenAlex cache. Writes `bundle_id.txt`: Kaggle runs resume only results
+produced from the same upload, so stale results never mix with new data.
+
+### `python gnn.py validate [--no-wait]` and `python gnn.py final [--no-wait]`
+Push a one-cell notebook (`<user>/alien-gnn-validate`, `<user>/alien-gnn-final`) running
+`python gnn.py stage <setup> ...` on a T4 GPU, wait (polling every minute), then copy the results into
+`runs/validate/` or `runs/final/`. Without `--no-wait` this can take hours.
+
+- **Stages** (each skips itself when its outputs exist):
+  `validate`: vocab -> checks -> gate -> datasets -> coherence -> availability -> temporal.
+  `final`: vocab (named) -> datasets -> coherence -> availability -> sample -> proposals.
+- **Gate** (`validate` only): stops before training if fewer than 60% of holdout atoms map onto the
+  frozen vocabulary or there are fewer than 100 temporal targets.
+- **Time limit.** Kaggle runs stop at 12 hours. Availability training pauses itself at 11 hours with
+  progress in `last.pt` and leaves `runs/<setup>/INCOMPLETE`; run the same command again and it
+  continues (finished stages are skipped). This only resumes results from the same upload.
+- On failure the end of the Kaggle log is printed. If the run is still going (for example the laptop was
+  closed while waiting), running the same command again re-attaches to it instead of starting another.
+- `final` needs the Kaggle secret `GEMINI_API_KEY` (names cost about $9 with the repository's
+  `gemini-3.1-pro-preview`; 40 proposals about $2).
+
+### `python gnn.py check [atoms|holdout|temporal|final]`
+Free inspection of what exists; the default runs all four.
+
+- `atoms`: papers atomized per bucket, atoms per paper, rating mix, length, phrases that signal
+  context-dependent atoms, and six random atoms with their paper titles to read.
+  Good: 4-5 atoms per paper, nothing flagged, random atoms faithful and understandable alone.
+- `holdout`: the fairness report. Good: holdout mapped close to the paper's 73.6% and similar per
+  bucket, holdout similarities like the training ones, hundreds of targets, spot checks matching.
+- `temporal`: hits of holdout combinations in the top 1,000 / 10,000 triplets per beta, with
+  enrichment over random and p-values, for all / recurring / exact-new / strictly novel targets.
+  Good: enrichment clearly above 1 with small p-values, especially for strictly novel targets.
+- `final`: the top core x math triplets per beta with atom names, and the proposals written.
+
+## corpus.yaml
+
+```yaml
+years:
+  start: 2010          # earliest publication year fetched
+  holdout_from: 2025   # holdout = this year to today; vocabulary and validate models use earlier papers
+holdout_share: 0.15    # holdout papers per bucket, as a share of its target
+default_target: 500    # training papers per bucket unless it sets `target`
+author_expansion:      # papers by the 250 most frequent core/bridge authors (training years)
+  from_groups: [core, bridge]
+  authors: 250
+  target: 700          # 0 adds no more (papers already added stay)
+buckets:
+  1A:
+    group: core        # core | bridge | math
+    target: 400        # optional; `all` takes every matching paper (watch the cost)
+    query: '("graph neural network" OR ...) AND ("graph pooling" OR ...)'
 ```
 
-This provides `papers/clusters_80.json`, all 16,068 papers' methodological summaries and atom files, `data/llm-papers.db`, the coherence training data, and both model directories. See [DATA.md](DATA.md) for contents and optional downloads.
+- Queries are OpenAlex `title_and_abstract.search` expressions: quoted phrases, `AND`, `OR`,
+  parentheses; no commas. Test one with `python gnn.py build --dry-run`.
+- `group` drives the core x math filter in `final`: an atom counts as core or math when at least half
+  of its member atoms come from papers that matched a bucket of that group.
+- Changing `years` or `holdout_share` changes every bucket's definition: all are searched again
+  (existing papers are kept; only new ones are added).
+- Every corpus change requires `upload`, `validate` and `final` again: new atoms change the vocabulary.
 
-Fixed atom combinations and proposal texts from Alien, Random, Claude, and Gemini are available separately:
+## Files
 
-```bash
-hf download "$DATA_REPO" research-assets.tar.gz --repo-type dataset --local-dir downloads
-tar -xzf downloads/research-assets.tar.gz
-```
+| Path | What it is |
+|---|---|
+| `gnn.py` | the CLI (and the stages run inside the Kaggle notebooks) |
+| `corpus.yaml` | the corpus definition |
+| `gnn_lib/build_corpus.py` | OpenAlex search, PDF checks, database and TSV |
+| `gnn_lib/batch_atomize.py` | the repository's atomization through the Gemini Batch API |
+| `gnn_lib/fairness_checks.py` | how the holdout maps onto the frozen vocabulary |
+| `gnn_lib/filter_by_bucket.py` | keep sampled triplets with at least one core and one math atom |
+| `data/gnn-papers.db` | papers, authors (OpenAlex IDs), `paper_authors`, `paper_buckets`, `corpus_buckets` |
+| `papers_all.tsv` | `paper_id<TAB>pdf_url`, regenerated by `build` |
+| `papers/<id>/` | atoms of each paper; `papers/_batch/` holds atomization state, logs and reports |
+| `runs/validate/`, `runs/final/` | results downloaded from Kaggle |
+| `docs/original/` | the original repository's README, ADVANCED and DATA guides |
 
-## 3. Sample atom combinations
+The database uses the repository's schema (`crawlers/db/schema.py`): `papers.venue_year` is the
+publication year and drives the temporal split, `papers.conference` holds the bucket code,
+`authors.author_id` is the OpenAlex author ID (the availability model needs stable author IDs, never
+names). `paper_buckets` and `corpus_buckets` are bookkeeping the original code never reads.
 
-```bash
-python alien.py sample --top-k 20 --output-dir results/demo
-```
+## Differences from the original repository
 
-The default draws 1,000 candidate sequences, keeps distinct triplets, scores them with both models, and selects the best combinations at β = 0.7. It produces `results/demo/k3/beta_0.7/results.json`. Sampling makes no LLM calls. The selected count is capped by the number of distinct candidates.
+| Here | Original | Why |
+|---|---|---|
+| Papers from OpenAlex topic queries | a crawl of conference proceedings | the question spans fields that no single venue covers |
+| Authors are OpenAlex IDs | e-mail-based IDs | stable IDs from the same source as the papers |
+| Atomization with `gemini-3.8-flash`, thinking `low`, Batch API | `gemini-3-flash-preview`, live calls | the original model is retired; batch is half price for identical requests |
+| Atomization rejects blogs under 150 words and malformed JSON, and retries | saved as returned | broken files would crash later steps |
+| Author expansion (700 papers by frequent authors) | none | fuller author repertoires for the availability model; these papers are off-topic, and the core x math filter keeps their atoms out of proposals; `target: 0` stops adding more |
+| `make-datasets` uses GPT-2's `vocab.json` from Hugging Face | the release's `data/vocab.json` | only token positions are used, so the mapping is the same |
+| Holdout = the same queries over later years | the corpus's own later papers | same design: training and holdout differ only in publication year |
+| Sampling also at beta 0.4, top 5,000, then the core x math filter | beta 0.7, top 300 | the research question; beta 0.7 is still included |
 
-Change the tradeoff or candidate count:
+## Troubleshooting
 
-```bash
-python alien.py sample --n-gen 10000 --betas 0.4 0.7 --top-k 300 --output-dir results/sweep
-```
+- **No GPU kernel image for the device** (e.g. Quadro P2000, GTX 10xx): current PyTorch needs a newer
+  GPU; that is why training runs on Kaggle. Local CPU clustering works but takes hours.
+- **Gemini 402 "prepayment credits are depleted"**: add credit in AI Studio; `atomize` waits and
+  continues by itself. Auto-recharge can lag behind large batch charges.
+- **OpenAlex 402/429 on PDF copies**: prepaid OpenAlex credit is exhausted; add credit and
+  `python gnn.py atomize --retry-failed download_openalex_budget`.
+- **Kaggle "push failed"**: upload the dataset first; check `KAGGLE_API_TOKEN`.
+- **`final` stops asking for GEMINI_API_KEY**: add the Kaggle secret (see Keys) and run again.
 
-Higher β favors less available combinations. The score is `(1 − β) × z(coherence) + β × z(unavailability)`, where unavailability is negative availability. Normalization uses the entire candidate pool before selecting results. JSON includes atom IDs, component scores, and rankings.
+## Reference numbers (our December 2026 corpus)
 
-The paper's exhaustive candidate pool is more expensive; use a GPU:
-
-```bash
-python alien.py sample --ks 3 --exhaustive-ks 3 --betas 0.7 --top-k 300 \
-  --device cuda --output-dir results/exhaustive
-```
-
-Different candidate pools and numerical backends can change rankings.
-
-## 4. Reconstruct proposals
-
-Reconstruction uses LiteLLM. Set the key for your chosen provider, for example `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`, then run:
-
-```bash
-python alien.py reconstruct --method inference \
-  --results results/demo/k3/beta_0.7/results.json --top-k 3 \
-  --reconstruction-model gemini/gemini-3.1-pro-preview
-```
-
-This makes paid API calls and writes Markdown under `reconstructions/inference/`. Rerunning resumes completed proposals. Decoder, prompt, and atom-catalogue changes use separate output/cache directories. Use `--cache-dir reconstructions/cache` to reuse proposals across selections.
-
-## 5. Retrain and use your checkpoints
-
-Coherence data is included in `data.tar.gz`. These options match the released coherence model's training settings:
-
-```bash
-python alien.py train-coherence \
-  --train data/coherence_dataset/coherence_train.jsonl \
-  --val data/coherence_dataset/coherence_val.jsonl \
-  --token-mapping data/coherence_dataset/token_mapping.json \
-  --output-dir models/coherence_model_retrained \
-  --epochs 30 --batch-size 64 --gradient-accumulation-steps 2 \
-  --learning-rate 0.0001 --warmup-steps 1000 --max-seq-len 32
-```
-
-Download the compact availability dataset (about 1.8 GB compressed, 4.3 GB extracted):
-
-```bash
-hf download "$DATA_REPO" availability-compact.tar.gz --repo-type dataset --local-dir downloads
-tar -xzf downloads/availability-compact.tar.gz
-python alien.py train-availability --dataset data/availability_dataset \
-  --output-dir models/availability_model_retrained --batch-size 4096 --epochs 100
-```
-
-Training exports the model with its matching author bank. Reduce `--batch-size` for a smaller GPU. For four GPUs, use `torchrun --standalone --nproc_per_node=4 -m generation.train_availability --compile` with the same arguments. `--resume` continues an interrupted run from its last completed epoch.
-
-```bash
-python alien.py sample \
-  --coherence-model models/coherence_model_retrained \
-  --availability-model models/availability_model_retrained \
-  --top-k 20 --output-dir results/retrained
-```
-
-## 6. Temporal validation
-
-The paper's temporal test uses a separate, fully frozen setup: a 191-atom vocabulary clustered from papers published through 2024, coherence and availability models trained only on those papers, and atoms from 2025 papers projected onto the frozen vocabulary without changing it. Download it alongside the main artifacts:
-
-```bash
-hf download "$MODEL_REPO" --include "temporal_*/*" --local-dir models
-hf download "$DATA_REPO" temporal.tar.gz --repo-type dataset --local-dir downloads
-tar -xzf downloads/temporal.tar.gz
-python alien.py temporal --device cuda
-```
-
-This scores all 1,143,135 triplets, ranks them for β = 0, 0.1, …, 1, and counts exact matches with the 2,424 three-atom sets of 2025 papers in the top 1,000 and 10,000. Hits are reported for all targets, recurring and exact-new targets, strictly novel targets (atoms never combined before 2025), and the least available third of all and of exact-new targets. Scoring takes under 10 minutes on one A100 and reproduces the paper's scores. CPU scoring is much slower, and its availability scores differ slightly from CUDA, which can move a few hits. To reproduce the tables exactly on a CPU in seconds, reuse the paper's scores:
-
-```bash
-python alien.py temporal --scores data/temporal/candidate_scores.npz
-```
-
-Results, the labelled targets, and the scores are written to `results/temporal/`. [ADVANCED.md](ADVANCED.md#rebuild-the-frozen-2024-vocabulary) shows how to rebuild the frozen vocabulary and models.
-
-## Atomization and rebuilding data
-
-The original atomization, clustering, and dataset-building tools are included. See [ADVANCED.md](ADVANCED.md) for their commands and API-key requirements. Prompts and source code are intended to be adapted to your corpus.
-
-Run `python alien.py --help` or `python alien.py <command> --help` for options.
+12,742 papers (11,182 atomized before the broader holdout), 49,380 atoms (4.4 per paper).
+Frozen vocabulary from papers up to 2024: 210 atoms; 73.0% of holdout atoms mapped (paper 73.6%);
+471 temporal targets (355 strictly novel) in a first check whose holdout came from a single GNN query. Atomization cost about
+$0.011 per paper; about $121 for 11,182 papers.

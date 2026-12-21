@@ -11,3 +11,6 @@ igraph
 leidenalg
 wandb>=0.15.0
 huggingface_hub>=1.0
+google-genai
+pyyaml
+kaggle

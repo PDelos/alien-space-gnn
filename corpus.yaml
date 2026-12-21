@@ -1,0 +1,103 @@
+# Corpus definition. Edit buckets here, then run `python build_corpus.py` (see WORKFLOW.md).
+# Only new or edited buckets are fetched; papers already in the corpus are always kept.
+
+years:
+  start: 2010          # earliest publication year fetched
+  holdout_from: 2025   # papers from this year to today are the temporal holdout;
+                       # earlier papers build the vocabulary and train the models
+
+holdout_share: 0.15    # holdout papers fetched per bucket, as a share of its target
+default_target: 500    # training papers per bucket, unless the bucket sets `target`
+
+# Extra papers by the most frequent authors of these groups (training years only),
+# so the availability model sees fuller author repertoires.
+author_expansion:
+  from_groups: [core, bridge]
+  authors: 250
+  target: 700
+
+# group: core (GNN / protein side), bridge, or math (math, physics, biophysics side).
+# `python gnn.py final` keeps triplets with at least one core atom and one math atom.
+# query: OpenAlex boolean title/abstract search (quoted phrases, AND, OR).
+buckets:
+  1A:
+    group: core
+    target: 400
+    query: '("graph neural network" OR "message passing" OR "graph convolutional" OR "graph representation learning") AND ("graph pooling" OR "graph coarsening" OR "hierarchical graph" OR "multiscale graph")'
+  1B:
+    group: core
+    target: 850
+    query: '("graph neural network" OR "message passing" OR "graph convolutional" OR "graph representation learning") AND ("over-squashing" OR "oversquashing" OR "over-smoothing" OR "oversmoothing" OR "long-range")'
+  1C:
+    group: core
+    target: 650
+    query: '"protein" AND ("graph neural network" OR "equivariant" OR "message passing" OR "geometric deep learning")'
+  1D:
+    group: core
+    target: 1200
+    query: '("graph neural network" OR "message passing" OR "graph convolutional" OR "graph representation learning") AND ("expressive power" OR "expressivity" OR "Weisfeiler" OR "graph transformer" OR "positional encoding" OR "spectral")'
+  1E:
+    group: core
+    target: 700
+    query: '("equivariant neural network" OR "geometric deep learning" OR "equivariant graph" OR "SE(3)-equivariant" OR "E(3)-equivariant")'
+  1F:
+    group: core
+    target: 1300
+    query: '("protein structure prediction" OR "protein design" OR "protein language model" OR "protein representation learning")'
+  1G:
+    group: core
+    target: 450
+    query: '("graph neural network" OR "message passing" OR "graph convolutional" OR "graph representation learning") AND ("mesh" OR "partial differential equation" OR "PDE" OR "physics simulation" OR "multigrid" OR "finite element")'
+  1H:
+    group: core
+    query: '("graph neural network" OR "message passing" OR "graph convolutional" OR "graph representation learning") AND ("molecular property" OR "molecular graph" OR "drug discovery" OR "molecular representation")'
+
+  2A:
+    group: bridge
+    target: 200
+    query: '("topological deep learning" OR "cellular sheaf" OR "simplicial neural" OR "combinatorial complex") AND ("graph" OR "Laplacian")'
+  2B:
+    group: bridge
+    target: 200
+    query: '("graph coarsening" OR "graph sparsification" OR "graph reduction") AND ("spectral" OR "Laplacian" OR "effective resistance")'
+  2C:
+    group: bridge
+    target: 200
+    query: '("graph wavelet" OR "diffusion wavelet" OR "multiscale pyramid") AND ("graph" OR "Laplacian" OR "coarsening")'
+  2D:
+    group: bridge
+    target: 200
+    query: '("graph neural network" OR "message passing" OR "graph convolutional" OR "graph representation learning") AND ("state-space" OR "state space model" OR "control theory" OR "Dirichlet energy" OR "vanishing gradient")'
+  2E:
+    group: bridge
+    target: 800
+    query: '("graph signal processing" OR "graph Fourier" OR "graph filter" OR "spectral graph wavelet")'
+  2F:
+    group: bridge
+    target: 1000
+    query: '("spectral sparsification" OR "Laplacian solver" OR "effective resistance" OR "Cheeger inequality" OR "spectral clustering") AND ("graph" OR "Laplacian")'
+
+  3A:
+    group: math
+    target: 200
+    query: '("algebraic multigrid" OR "Galerkin coarsening" OR "smoothed aggregation") AND ("graph Laplacian" OR "sparse linear" OR "coarse grid")'
+  3B:
+    group: math
+    target: 200
+    query: '("Kron reduction" OR "Schur complement") AND ("graph Laplacian" OR "effective resistance" OR "network reduction")'
+  3C:
+    group: math
+    target: 200
+    query: '("renormalization group" OR "coarse-graining") AND ("graph Laplacian" OR "complex network" OR "diffusion scale")'
+  3D:
+    group: math
+    target: 200
+    query: '("elastic network model" OR "anisotropic network model" OR "normal mode analysis") AND ("protein" AND ("allostery" OR "coarse-grained" OR "collective modes"))'
+  3E:
+    group: math
+    target: 700
+    query: '("coarse-grained" OR "coarse graining") AND "protein" AND ("elastic network" OR "normal mode" OR "allostery" OR "conformational" OR "backmapping" OR "Go model")'
+  3F:
+    group: math
+    target: 400
+    query: '("multilevel" OR "multiscale" OR "multigrid" OR "hierarchical") AND ("graph partitioning" OR "graph Laplacian" OR "graph coarsening" OR "spectral graph" OR "graph clustering")'
