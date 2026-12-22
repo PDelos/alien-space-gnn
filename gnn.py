@@ -195,7 +195,7 @@ def push_kernel(setup: str) -> str:
         "nbformat": 4, "nbformat_minor": 5}))
     # A just-uploaded dataset takes a few minutes to process; a notebook pushed before then runs without it.
     for _ in range(60):
-        if kaggle("datasets", "status", f"{user}/{DATASET}", check=False).stdout.strip() == "ready":
+        if "ready" in kaggle("datasets", "status", f"{user}/{DATASET}", check=False).stdout.split():
             break
         print("waiting for the Kaggle dataset to finish processing...")
         time.sleep(30)
