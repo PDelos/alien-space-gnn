@@ -113,6 +113,13 @@ ideas) through the Gemini Batch API on every paper of `papers_all.tsv` without
   `--retry-failed download_http_520 download_network` (or `all`) retries those later.
 - Out of credit (Gemini 402): it waits and retries every minute, keeping the prepared request.
 - Keep the machine awake (on Linux: `systemd-inhibit --what=handle-lid-switch:sleep:idle python gnn.py atomize`).
+- **Without a batch API** (another provider, or live results): the original sequential atomizer is
+  kept and produces the same files, one request per stage, through LiteLLM (any provider it supports):
+  `python alien.py atomize papers_all.tsv --output-dir papers` (see
+  [docs/original/README.md](docs/original/README.md)). Its model is `MODEL_NAME` at the top of
+  `atomization/stages/{extract_blog,extract_ideas,rate_ideas}.py` (LiteLLM names, e.g. `gemini/gemini-3.8-flash`;
+  the original `gemini-3-flash-preview` is retired).
+  It costs about twice as much as batch with Gemini. Both write `papers/`, so the rest of the pipeline is unchanged.
 
 ### `python gnn.py upload [MESSAGE]`
 Bundles the code (git-tracked + new files), `data/gnn-papers.db` and the atom files into the private

@@ -192,6 +192,14 @@ def push_kernel(setup: str) -> str:
                    "source": source.splitlines(keepends=True)}],
         "metadata": {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"}},
         "nbformat": 4, "nbformat_minor": 5}))
+    # A just-uploaded dataset takes a few minutes to process; a notebook pushed before then runs without it.
+    for _ in range(60):
+        if kaggle("datasets", "status", f"{user}/{DATASET}", check=False).stdout.strip() == "ready":
+            break
+        print("waiting for the Kaggle dataset to finish processing...")
+        time.sleep(30)
+    else:
+        sys.exit(f"dataset {user}/{DATASET} is not ready after 30 min: check it on kaggle.com")
     previous = kaggle("kernels", "status", ref, check=False).returncode == 0
     (out / "kernel-metadata.json").write_text(json.dumps({
         "id": ref, "title": spec["kernel"], "code_file": "notebook.ipynb", "language": "python",
@@ -200,7 +208,7 @@ def push_kernel(setup: str) -> str:
         "kernel_sources": [ref] if previous else [], "competition_sources": [], "model_sources": []}))
     result = kaggle("kernels", "push", "-p", out, "--accelerator", "NvidiaTeslaT4", check=False)
     print((result.stdout or result.stderr).strip())
-    if result.returncode:
+    if result.returncode or "not valid dataset sources" in result.stdout:
         sys.exit("push failed (has the dataset been uploaded? `python gnn.py upload`)")
     print(f"running on Kaggle: https://www.kaggle.com/code/{ref}")
     return ref
