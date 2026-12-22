@@ -2,7 +2,7 @@
 """Build or extend the corpus defined in corpus.yaml from OpenAlex.
 
 Writes paper and author metadata into the repository's SQLite schema
-(data/gnn-papers.db, crawlers/db/schema.py) and exports papers_all.tsv, the
+(data/gnn-papers.db, method/crawlers/db/schema.py) and exports papers_all.tsv, the
 `paper_id<TAB>pdf_url` list that atomization reads. Incremental: a bucket is
 fetched only when it is new or its definition changed, and papers already in
 the corpus are always kept (`--prune` drops papers of buckets removed from

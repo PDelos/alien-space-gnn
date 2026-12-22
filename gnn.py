@@ -31,6 +31,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent
+METHOD = ROOT / "method"             # the original repository's code, unchanged
+# Every step below runs the original code, which imports its packages from method/.
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(METHOD), os.environ.get("PYTHONPATH")]))
+sys.path.insert(0, str(METHOD))
 DB = "data/gnn-papers.db"
 TSV = "papers_all.tsv"
 DATASET = "alien-gnn-data"
@@ -72,7 +76,7 @@ def run(*args, check=True, capture=False, timeout=None) -> subprocess.CompletedP
 
 
 def alien(*args) -> None:
-    run(sys.executable, "alien.py", *args)
+    run(sys.executable, "method/alien.py", *args)
 
 
 def kaggle(*args, check=True) -> subprocess.CompletedProcess:
@@ -111,7 +115,7 @@ def cmd_upload(args: list[str]) -> None:
         run("git", "ls-files", "--others", "--exclude-standard", capture=True).stdout.split()
     atoms = [str(p.relative_to(ROOT)) for p in (ROOT / "papers").glob("*/*")
              if p.name in ("blog.md", "ideas.json", "refined_ideas.json")]
-    files = sorted({f for f in code if not f.startswith(("docs/", ".env"))} | {DB, BUNDLE_ID} | set(atoms))
+    files = sorted({f for f in code if not f.startswith(("method/figures/", ".env"))} | {DB, BUNDLE_ID} | set(atoms))
     assert not any(f.endswith((".env", "access_token", "kaggle.json")) for f in files), "secret in bundle"
     out = ROOT / "build" / "kaggle-dataset"
     shutil.rmtree(out, ignore_errors=True)
@@ -437,7 +441,7 @@ def stage(args: list[str]) -> None:
             gpus = torch.cuda.device_count()
             command = ([sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={gpus}",
                         "-m", "generation.train_availability", *train] if gpus > 1
-                       else [sys.executable, "alien.py", "train-availability", *train])
+                       else [sys.executable, "method/alien.py", "train-availability", *train])
             remaining = KAGGLE_HOURS * 3600 - (time.time() - started)
             try:
                 run(*command, timeout=max(remaining, 60))

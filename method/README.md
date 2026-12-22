@@ -1,3 +1,5 @@
+> **In this repository** the original code lives in `method/`: run its commands from the repository root as `python method/alien.py <command>` (or let `gnn.py` run them; see the [main README](../README.md)).
+
 # The Alien Space of Science
 
 Code and data for **[The Alien Space of Science: Sampling Coherent but Cognitively Unavailable Research Directions](https://arxiv.org/abs/2603.01092)**.
