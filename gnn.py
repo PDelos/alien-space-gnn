@@ -11,7 +11,8 @@
     python gnn.py check [WHAT]          inspect results, free: atoms | holdout | temporal | final (default: all)
 
 Keys (in .env or the environment): OPENALEX_API_KEY, GEMINI_API_KEY, KAGGLE_API_TOKEN.
-`final` also needs GEMINI_API_KEY as a Kaggle secret (names and proposals). Full guide: README.md.
+`final` names atoms and writes proposals locally afterwards with the GEMINI_API_KEY from .env.
+Full guide: README.md.
 """
 import json
 import os
@@ -42,7 +43,9 @@ BUNDLE_ID = "bundle_id.txt"          # identifies an upload; runs only resume on
 KAGGLE_HOURS = 11.0                  # stop long steps before Kaggle's 12-hour limit so outputs are saved
 MIN_HOLDOUT_MAPPED, MIN_TARGETS = 0.60, 100   # `validate` stops after the fairness report below these
 
-# The paper's two setups (README.md and ADVANCED.md), each run by its own Kaggle notebook.
+# The paper's two setups (method/README.md and method/ADVANCED.md), each run by its own Kaggle notebook.
+# `stages` run on Kaggle (GPU, no keys); `local` stages run here afterwards (Gemini calls, CPU only),
+# because Kaggle does not give secrets to notebooks pushed from the command line.
 SETUPS = {
     "validate": dict(
         kernel="alien-gnn-validate", frozen=True, names=False, grad_accumulation=1,
@@ -52,9 +55,9 @@ SETUPS = {
     "final": dict(
         kernel="alien-gnn-final", frozen=False, names=True, grad_accumulation=2,
         cluster=[],   # the repository's defaults, as for its main vocabulary
-        stages=["vocab", "datasets", "coherence", "availability", "sample", "proposals"],
-        fetch=r"vocab/clusters_0\.80\.json$|results/sample/k3/beta_[0-9.]+/filtered_results\.json$"
-              r"|proposals/.*\.(md|json)$|INCOMPLETE$"),
+        stages=["vocab", "datasets", "coherence", "availability", "sample"], local=["names", "proposals"],
+        fetch=r"vocab/clusters(_0\.80)?\.(json|npy)$|results/sample/k3/beta_[0-9.]+/(filtered_)?results\.json$"
+              r"|bundle_id\.txt$|INCOMPLETE$"),
 }
 BETAS = ["0.4", "0.7"]
 
@@ -172,12 +175,6 @@ for previous in glob.glob(f"/kaggle/input/*/alien/runs/{{SETUP}}"):
     else:
         print("previous output is from another upload: starting fresh")
 
-try:
-    from kaggle_secrets import UserSecretsClient
-    os.environ["GEMINI_API_KEY"] = UserSecretsClient().get_secret("GEMINI_API_KEY")
-    print("GEMINI_API_KEY loaded from Kaggle secrets")
-except Exception:
-    print("no GEMINI_API_KEY secret")
 subprocess.run("grep -v '^torch' requirements.txt > /tmp/req.txt && pip install -q -r /tmp/req.txt",
                shell=True, cwd=W, check=True)
 subprocess.run([sys.executable, "gnn.py", "stage", SETUP, *STAGES.split()], cwd=W, check=True)
@@ -253,12 +250,24 @@ def cmd_kaggle(setup: str, args: list[str]) -> None:
     """Start the setup on Kaggle, or re-attach to a run that is still going (e.g. after the laptop was closed)."""
     ref = f"{kaggle_user()}/{SETUPS[setup]['kernel']}"
     status = kaggle("kernels", "status", ref, check=False).stdout
+    local, out = SETUPS[setup].get("local"), ROOT / "runs" / setup
+    kaggle_done = (local and not (out / "INCOMPLETE").exists()
+                   and all((out / f"results/sample/k3/beta_{b}/filtered_results.json").exists() for b in BETAS)
+                   and (out / BUNDLE_ID).exists() and (ROOT / BUNDLE_ID).exists()
+                   and (out / BUNDLE_ID).read_text() == (ROOT / BUNDLE_ID).read_text())
+    if kaggle_done:
+        print(f"the Kaggle part of `{setup}` is done for this upload: running {', '.join(local)} here")
+        run(sys.executable, "gnn.py", "stage", setup, *local)
+        return
     if re.search(r'status "(?:KernelWorkerStatus\.)?(RUNNING|QUEUED|NEW)"', status, re.I):
         print(f"{ref} is still running: waiting for it instead of starting another run")
     else:
         ref = push_kernel(setup)
     if "--no-wait" not in args:
         wait_and_fetch(setup, ref)
+        if local and not (out / "INCOMPLETE").exists():
+            print(f"\nKaggle part done; running {', '.join(local)} here")
+            run(sys.executable, "gnn.py", "stage", setup, *local)
 
 
 # ------------------------------------------------------------------------------------------ check
@@ -384,16 +393,15 @@ def stage(args: list[str]) -> None:
     year = ["--max-venue-year", cutoff] if spec["frozen"] else []
     have = lambda *paths: all(Path(p).exists() for p in paths)
     started = float(os.environ.get("GNN_START", time.time()))
-    if spec["names"] and not os.environ.get("GEMINI_API_KEY"):
-        sys.exit("`final` names atoms and writes proposals with Gemini: add GEMINI_API_KEY as a Kaggle secret "
-                 "(notebook -> Add-ons -> Secrets) and run again")
+    if set(names) & {"names", "proposals"} and not os.environ.get("GEMINI_API_KEY"):
+        sys.exit("naming atoms and writing proposals call Gemini: set GEMINI_API_KEY in .env")
 
     for name in names:
         print(f"\n== {setup}: {name} ({time.strftime('%H:%M')})", flush=True)
         if name == "vocab":
             if not have(v / "clusters.json"):
                 alien("cluster", "--papers-dir", "papers", "--db", DB, *year, *spec["cluster"],
-                      *([] if spec["names"] else ["--skip-naming"]), "--max-concurrent-naming", 5,
+                      "--skip-naming", "--max-concurrent-naming", 5,
                       "--output", v / "clusters.json")
             if not have(v / "clusters_0.80.json"):
                 alien("reassign-noise", "--clusters", v / "clusters.json", "--embeddings-path", v / "clusters.npy",
@@ -462,6 +470,22 @@ def stage(args: list[str]) -> None:
             for beta in BETAS:
                 run(sys.executable, "-m", "gnn_lib.filter_by_bucket", "--results",
                     out / f"results/sample/k3/beta_{beta}/results.json", "--clusters", v / "clusters_0.80.json", "--db", DB)
+        elif name == "names":
+            # The original cluster command, rerun without --skip-naming on its saved clustering and embeddings,
+            # names the clusters it left unnamed; reassign-noise then copies the names into the 80% vocabulary.
+            vocab = v / "clusters_0.80.json"
+            before = [a["cluster"] for a in json.loads(vocab.read_text())["atom_assignments"]]
+            if any(c["name"].startswith("Cluster ") for c in json.loads(vocab.read_text())["clusters"].values()):
+                alien("cluster", "--papers-dir", "papers", "--db", DB, *year, *spec["cluster"],
+                      "--max-concurrent-naming", 5, "--output", v / "clusters.json")
+                alien("reassign-noise", "--clusters", v / "clusters.json", "--embeddings-path", v / "clusters.npy",
+                      "--checkpoints", "0.80", "--output-dir", v)
+            after = json.loads(vocab.read_text())
+            assert [a["cluster"] for a in after["atom_assignments"]] == before, \
+                "naming changed the atom assignments the models were trained on"
+            unnamed = sum(c["name"].startswith("Cluster ") for c in after["clusters"].values())
+            print(f"{len(after['clusters']) - unnamed} of {len(after['clusters'])} atoms named"
+                  + (f"; {unnamed} failed, rerun to retry" if unnamed else ""))
         elif name == "proposals":
             for beta in BETAS:
                 alien("reconstruct", "--method", "inference", "--clusters", v / "clusters_0.80.json",

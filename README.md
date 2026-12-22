@@ -63,9 +63,9 @@ python gnn.py check final
 | `GEMINI_API_KEY` | `atomize`; on Kaggle `final` | aistudio.google.com -> Get API key (prepaid billing) |
 | `KAGGLE_API_TOKEN` | `upload`, `validate`, `final` | kaggle.com -> Settings -> API -> Create New Token |
 
-Put them in `.env` (never committed; `gnn.py` reads it). `final` also needs `GEMINI_API_KEY` as a
-**Kaggle secret**: open the `alien-gnn-final` notebook on kaggle.com -> Add-ons -> Secrets -> add
-`GEMINI_API_KEY` and attach it (once; it is kept for later runs).
+Put them in `.env` (never committed; `gnn.py` reads it). Nothing needs to be set up on Kaggle: no
+key ever leaves your machine except the Kaggle token used to talk to Kaggle. (Kaggle does not give
+its secrets to notebooks pushed from the command line, so the Gemini calls of `final` run locally.)
 
 ## The two setups of the paper
 
@@ -147,7 +147,12 @@ Push a one-cell notebook (`<user>/alien-gnn-validate`, `<user>/alien-gnn-final`)
 
 - **Stages** (each skips itself when its outputs exist):
   `validate`: vocab -> checks -> gate -> datasets -> coherence -> availability -> temporal.
-  `final`: vocab (named) -> datasets -> coherence -> availability -> sample -> proposals.
+  `final`: vocab -> datasets -> coherence -> availability -> sample on Kaggle, then **locally**
+  names -> proposals (Gemini, CPU only, a few minutes): the original `cluster` command rerun on the
+  downloaded clustering names the clusters Kaggle left unnamed (`--skip-naming`), `reassign-noise`
+  copies the names into the 80% vocabulary (assignments are checked to be unchanged), and
+  `reconstruct` writes the proposals. Rerunning `python gnn.py final` after a finished Kaggle run only
+  redoes what is missing, e.g. clusters whose naming failed.
 - **Gate** (`validate` only): stops before training if fewer than 60% of holdout atoms map onto the
   frozen vocabulary or there are fewer than 100 temporal targets.
 - **Time limit.** Kaggle runs stop at 12 hours. Availability training pauses itself at 11 hours with
@@ -155,7 +160,7 @@ Push a one-cell notebook (`<user>/alien-gnn-validate`, `<user>/alien-gnn-final`)
   continues (finished stages are skipped). This only resumes results from the same upload.
 - On failure the end of the Kaggle log is printed. If the run is still going (for example the laptop was
   closed while waiting), running the same command again re-attaches to it instead of starting another.
-- `final` needs the Kaggle secret `GEMINI_API_KEY` (names cost about $9 with the repository's
+- `final`'s local part uses `GEMINI_API_KEY` from `.env` (names cost about $9 with the repository's
   `gemini-3.1-pro-preview`; 40 proposals about $2).
 
 ### `python gnn.py check [atoms|holdout|temporal|final]`
@@ -241,7 +246,8 @@ names). `paper_buckets` and `corpus_buckets` are bookkeeping the original code n
 - **OpenAlex 402/429 on PDF copies**: prepaid OpenAlex credit is exhausted; add credit and
   `python gnn.py atomize --retry-failed download_openalex_budget`.
 - **Kaggle "push failed"**: upload the dataset first; check `KAGGLE_API_TOKEN`.
-- **`final` stops asking for GEMINI_API_KEY**: add the Kaggle secret (see Keys) and run again.
+- **`final` stops asking for GEMINI_API_KEY**: set it in `.env`; rerun `python gnn.py final` (the
+  finished Kaggle part is reused).
 
 ## Reference numbers (our December 2026 corpus)
 
